@@ -74,7 +74,9 @@ def ema_series(values, span):
 
 
 def log_return(values, bars):
-    if len(values) <= bars or values[-1 - bars] <= 0:
+    # Both ends must be positive: a zero/negative latest close (bad pool
+    # sample) would otherwise crash math.log or poison momentum ranking.
+    if len(values) <= bars or values[-1] <= 0 or values[-1 - bars] <= 0:
         return None
     return math.log(values[-1] / values[-1 - bars])
 
@@ -165,13 +167,13 @@ def exit_orders(state):
         held = state.positions[symbol]
         value = state.value(symbol, held.qty)
         close = state.close(symbol)
-        if close is not None:
+        if close is not None and close > 0:
             peaks[symbol] = max(peaks.get(symbol, close), close)
         reason = False
         if held.cost > 0 and value <= held.cost * (1.0 + STOP_LOSS):
             reason = True
         peak = peaks.get(symbol)
-        if (peak and close is not None and close <= peak * (1.0 + TRAIL_STOP)
+        if (peak and close is not None and 0 < close <= peak * (1.0 + TRAIL_STOP)
                 and held.cost > 0 and value > held.cost):
             reason = True
         trend = trend_state(symbol)
@@ -220,9 +222,13 @@ def on_batch(state, batch):
     for symbol in symbols:
         series = closes.setdefault(symbol, [])
         bar = present.get(symbol)
-        if bar is not None:
-            series.append(float(int(bar["c"])))
+        close = float(int(bar["c"])) if bar is not None else None
+        if close is not None and close > 0:
+            series.append(close)
         elif series:
+            # Missing or non-positive close: carry the last good price
+            # forward instead of letting a zero poison the EMAs for the
+            # next SLOW_SPAN bars. With no good price yet, append nothing.
             series.append(series[-1])
     for symbol in list(peaks):
         if symbol not in state.positions:
