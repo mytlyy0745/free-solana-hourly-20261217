@@ -12,6 +12,12 @@ every regime rather than to maximise one backtest:
   concentrated in names actually trending and sits in cash otherwise. Cash
   is the hedge: in a falling window a mostly-cash book beats buy-and-hold
   by construction.
+- Entry quality over entry speed: a fresh entry is skipped when the move
+  is already parabolic (6h log return above 10% or 12h above 18%) or
+  hourly volatility is extreme (>3.5%/h). Chasing a vertical hourly bar
+  pays the widest slippage for the move most likely to mean-revert, and
+  the trailing stop then exits into the reversal; waiting for the next
+  cross costs nothing but a bar.
 - Size by regime and volatility: base 20% of equity per name, scaled down
   when the universe's median 24h return is negative (x0.7 mild, x0.45 hard
   selloff) and adjusted inverse to hourly volatility, capped at 24% (under
@@ -51,6 +57,9 @@ SELL_SLIPPAGE_BPS = 200
 SCORED_BARS = 72         # the final window is 3 whole UTC days of hourly bars
 FORCE_TRADES_FROM = 48   # scored bar from which the trade-count floor applies
 NO_NEW_BUYS_FROM = 68
+MAX_ENTRY_R6 = 0.10      # skip entries already up >~10.5% in 6h (parabolic)
+MAX_ENTRY_R12 = 0.18     # ... or >~19.7% in 12h
+MAX_ENTRY_VOL = 0.035    # skip entries when hourly vol exceeds 3.5%/h
 
 # symbol -> list of closes (floats, raw scaled units; ratios are what matter)
 closes = {}
@@ -199,6 +208,17 @@ def entry_candidates(state, symbols):
             continue
         gap, prev_gap, above_slow = trend
         r24 = log_return(closes[symbol], 24)
+        # Anti-chase filter: do not buy a move that has already gone
+        # vertical, or into extreme hourly volatility where slippage and
+        # reversal risk swamp the trend signal.
+        r6 = log_return(closes[symbol], 6)
+        r12 = log_return(closes[symbol], 12)
+        if r6 is not None and r6 > MAX_ENTRY_R6:
+            continue
+        if r12 is not None and r12 > MAX_ENTRY_R12:
+            continue
+        if hourly_vol(closes[symbol]) > MAX_ENTRY_VOL:
+            continue
         crossed_up = gap > 0 >= prev_gap and above_slow
         strong_trend = (rising_tape and gap > 0 and above_slow
                         and r24 is not None and r24 > 0.03)
